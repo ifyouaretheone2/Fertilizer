@@ -34,24 +34,74 @@ function toId() {
   return `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 }
 
-app.get("/api/fertilizers", async (_req, res) => {
-  const items = await readItems();
+app.get("/api/fertilizers", async (req, res) => {
+  let items = await readItems();
+  const { name, type, lowStock, sortBy, sortOrder } = req.query;
+
+  if (name) {
+    const searchTerm = name.toLowerCase();
+    items = items.filter((item) => item.name.toLowerCase().includes(searchTerm));
+  }
+
+  if (type) {
+    items = items.filter((item) => item.type === type);
+  }
+
+  if (lowStock === "true") {
+    items = items.filter((item) => item.stockKg <= item.thresholdKg);
+  }
+
+  if (sortBy) {
+    const order = sortOrder === "desc" ? -1 : 1;
+    items.sort((a, b) => {
+      switch (sortBy) {
+        case "stockKg":
+          return (a.stockKg - b.stockKg) * order;
+        case "createdAt":
+          return (new Date(a.createdAt) - new Date(b.createdAt)) * order;
+        case "lastAppliedAt":
+          if (!a.lastAppliedAt && !b.lastAppliedAt) return 0;
+          if (!a.lastAppliedAt) return 1 * order;
+          if (!b.lastAppliedAt) return -1 * order;
+          return (new Date(a.lastAppliedAt) - new Date(b.lastAppliedAt)) * order;
+        default:
+          return 0;
+      }
+    });
+  }
+
   res.json(items);
 });
 
 app.post("/api/fertilizers", async (req, res) => {
   const { name, type, stockKg, thresholdKg, frequencyDays, note } = req.body;
-  if (!name || !type) {
+  if (!name || !name.trim() || !type) {
     return res.status(400).json({ message: "name and type are required" });
   }
 
+  const stock = Number(stockKg) || 0;
+  const threshold = Number(thresholdKg) || 0;
+
+  if (stock < 0) {
+    return res.status(400).json({ message: "stock cannot be negative" });
+  }
+
+  if (threshold < 0) {
+    return res.status(400).json({ message: "threshold cannot be negative" });
+  }
+
   const items = await readItems();
+  const existingItem = items.find((item) => item.name.toLowerCase() === name.toLowerCase().trim());
+  if (existingItem) {
+    return res.status(400).json({ message: "fertilizer name already exists" });
+  }
+
   const item = {
     id: toId(),
-    name,
+    name: name.trim(),
     type,
-    stockKg: Number(stockKg) || 0,
-    thresholdKg: Number(thresholdKg) || 0,
+    stockKg: stock,
+    thresholdKg: threshold,
     frequencyDays: Number(frequencyDays) || 0,
     note: note || "",
     lastAppliedAt: null,
@@ -71,13 +121,44 @@ app.put("/api/fertilizers/:id", async (req, res) => {
     return res.status(404).json({ message: "item not found" });
   }
 
+  const updatedItem = {
+    ...items[index],
+    ...req.body,
+  };
+
+  if (updatedItem.name && !updatedItem.name.trim()) {
+    return res.status(400).json({ message: "name cannot be empty" });
+  }
+
+  const stock = Number(updatedItem.stockKg);
+  const threshold = Number(updatedItem.thresholdKg);
+
+  if (stock < 0) {
+    return res.status(400).json({ message: "stock cannot be negative" });
+  }
+
+  if (threshold < 0) {
+    return res.status(400).json({ message: "threshold cannot be negative" });
+  }
+
+  if (updatedItem.name) {
+    const duplicateItem = items.find(
+      (item) =>
+        item.id !== id &&
+        item.name.toLowerCase() === updatedItem.name.toLowerCase().trim()
+    );
+    if (duplicateItem) {
+      return res.status(400).json({ message: "fertilizer name already exists" });
+    }
+  }
+
   items[index] = {
     ...items[index],
     ...req.body,
-    stockKg: Number(req.body.stockKg ?? items[index].stockKg) || 0,
-    thresholdKg: Number(req.body.thresholdKg ?? items[index].thresholdKg) || 0,
-    frequencyDays:
-      Number(req.body.frequencyDays ?? items[index].frequencyDays) || 0,
+    stockKg: stock,
+    thresholdKg: threshold,
+    frequencyDays: Number(updatedItem.frequencyDays) || 0,
+    name: updatedItem.name ? updatedItem.name.trim() : items[index].name,
   };
 
   await writeItems(items);
