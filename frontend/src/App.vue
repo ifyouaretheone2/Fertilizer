@@ -3,10 +3,12 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 
 const API_BASE = "http://localhost:3001/api/fertilizers";
 const items = ref([]);
+const allItems = ref([]);
 const loading = ref(false);
 const editingId = ref("");
 const applyAmount = reactive({});
 const errorMessage = ref("");
+let requestCounter = 0;
 
 const filters = reactive({
   name: "",
@@ -35,7 +37,7 @@ const formErrors = reactive({
 });
 
 const lowStockCount = computed(
-  () => items.value.filter((item) => item.stockKg <= item.thresholdKg).length
+  () => allItems.value.filter((item) => item.stockKg <= item.thresholdKg).length
 );
 
 function validateForm() {
@@ -85,28 +87,47 @@ function validateEditForm(item) {
 }
 
 async function loadItems() {
+  const currentRequestId = ++requestCounter;
   loading.value = true;
   errorMessage.value = "";
 
-  const params = new URLSearchParams();
-  if (filters.name.trim()) {
-    params.append("name", filters.name.trim());
-  }
-  if (filters.type) {
-    params.append("type", filters.type);
-  }
-  if (filters.lowStock) {
-    params.append("lowStock", "true");
-  }
-  if (sort.by) {
-    params.append("sortBy", sort.by);
-    params.append("sortOrder", sort.order);
-  }
+  try {
+    const params = new URLSearchParams();
+    if (filters.name.trim()) {
+      params.append("name", filters.name.trim());
+    }
+    if (filters.type) {
+      params.append("type", filters.type);
+    }
+    if (filters.lowStock) {
+      params.append("lowStock", "true");
+    }
+    if (sort.by) {
+      params.append("sortBy", sort.by);
+      params.append("sortOrder", sort.order);
+    }
 
-  const url = params.toString() ? `${API_BASE}?${params.toString()}` : API_BASE;
-  const res = await fetch(url);
-  items.value = await res.json();
-  loading.value = false;
+    const filteredUrl = params.toString() ? `${API_BASE}?${params.toString()}` : API_BASE;
+    const [allRes, filteredRes] = await Promise.all([
+      fetch(API_BASE),
+      fetch(filteredUrl)
+    ]);
+
+    if (currentRequestId !== requestCounter) {
+      return;
+    }
+
+    allItems.value = await allRes.json();
+    items.value = await filteredRes.json();
+  } catch (error) {
+    if (currentRequestId === requestCounter) {
+      errorMessage.value = "加载数据失败，请稍后重试";
+    }
+  } finally {
+    if (currentRequestId === requestCounter) {
+      loading.value = false;
+    }
+  }
 }
 
 async function addItem() {
